@@ -4,15 +4,16 @@
 
 ## Integrantes
 
+- Santiago Conde
 - Ian Gessu Pulido Ramírez
 
 ## Pregunta
 
-> _[Pega aquí la pregunta de tu ficha, en una frase.]_
+> ¿La tasa de hurto a personas de 2024 se agrupa espacialmente entre los municipios de Cundinamarca, y dónde están los conglomerados?
 
 ## Territorio y unidades
 
-- **Unidades:** _[qué unidades, cuántas y de qué año]_
+- **Unidades:** los 116 municipios de Cundinamarca (Bogotá excluida), 2024
 - **CRS de trabajo:** EPSG:9377 (MAGNA-SIRGAS Origen-Nacional)
 
 ## Fuentes de datos
@@ -21,10 +22,11 @@ Todo lo que está en `datos/crudos/` es la descarga original, sin editar a mano.
 
 | Archivo en `datos/crudos/` | Qué es | Fuente | Enlace | Fecha de descarga |
 |---|---|---|---|---|
-| _[municipios.gpkg]_ | Geometría | _[DANE, MGN]_ | _[url]_ | _[AAAA-MM-DD]_ |
-| _[variable.csv]_ | Variable | _[fuente]_ | _[url]_ | _[AAAA-MM-DD]_ |
+| _[municipios.gpkg]_ | Geometría municipal | DANE, Marco Geoestadístico Nacional | _[url]_ | _[AAAA-MM-DD]_ |
+| _[hurto_personas_2024.csv]_ | Hurtos a personas 2024 (numerador) | Policía Nacional, Datos Abiertos Colombia | _[url]_ | _[AAAA-MM-DD]_ |
+| _[poblacion_2024.csv]_ | Proyección de población 2024 (denominador) | DANE | _[url]_ | _[AAAA-MM-DD]_ |
 
-**Llave de unión:** _[p. ej. código DIVIPOLA, leído como texto]_
+**Llave de unión:** código DIVIPOLA municipal de 5 dígitos, leído como texto (los de Cundinamarca empiezan por 25).
 
 ## Estructura
 
@@ -47,7 +49,7 @@ Todo lo que está en `datos/crudos/` es la descarga original, sin editar a mano.
 
 ## Cómo reproducir
 
-1. Clona el repositorio y abre `proyecto-ee-pulido.Rproj` en RStudio.
+1. Clona el repositorio y abre `proyecto-ee-Conde-Pulido.Rproj` en RStudio.
 2. Instala los paquetes: `install.packages(c("sf", "spdep", "tmap", "rmarkdown"))`.
 3. Ejecuta `source("R/datos.R")`: escribe `datos/unidades.gpkg` y `datos/conteo-union.csv`.
 4. Abre `informe.Rmd` y pulsa **Knit**.
