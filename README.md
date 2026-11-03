@@ -18,15 +18,15 @@
 
 ## Fuentes de datos
 
-Todo lo que está en `datos/crudos/` es la descarga original, sin editar a mano.
+Descargadas el **2026-10-28**. Las descargas nacionales completas van en `datos/descargas/` (fuera de git, por tamaño); `R/recorte.R` las filtra a Cundinamarca y escribe `datos/crudos/`, sin cambiar ningún valor.
 
-| Archivo en `datos/crudos/` | Qué es | Fuente | Enlace | Fecha de descarga |
+| Archivo en `datos/crudos/` | Qué es | Fuente | Descarga completa | Fecha |
 |---|---|---|---|---|
-| _[municipios.gpkg]_ | Geometría municipal | DANE, Marco Geoestadístico Nacional | _[url]_ | _[AAAA-MM-DD]_ |
-| _[hurto_personas_2024.csv]_ | Hurtos a personas 2024 (numerador) | Policía Nacional, Datos Abiertos Colombia | _[url]_ | _[AAAA-MM-DD]_ |
-| _[poblacion_2024.csv]_ | Proyección de población 2024 (denominador) | DANE | _[url]_ | _[AAAA-MM-DD]_ |
+| `municipios_cundinamarca.gpkg` | Geometría: 116 municipios (`dpto_ccdgo == "25"`) | DANE, Marco Geoestadístico Nacional 2025 | [MGN2025_MPIO_GRAFICO.zip](https://geoportal.dane.gov.co/descargas/mgn_2025/MGN2025_MPIO_GRAFICO.zip) | 2026-10-28 |
+| `delitos_2024_cundinamarca.csv` | Numerador: delitos 2024 a nivel de registro, filas con `CODIGO DANE` de Cundinamarca. Se usa `ICCS == "05022"` (hurto a personas) | Policía Nacional, Estadística delictiva | [xlsx](https://www.policia.gov.co/sites/default/files/INFORMACI%C3%93N_DE_DELITOS_A_NIVEL_DE_REGISTRO_A%C3%91O_2024_3.xlsx) | 2026-10-28 |
+| `PPED-AreaMun-2018-2042_VP.xlsx` | Denominador: proyección de población municipal, total 2024 (actualización de julio de 2025) | DANE, Proyecciones de población | [xlsx](https://www.dane.gov.co/files/censo2018/proyecciones-de-poblacion/Municipal/PPED-AreaMun-2018-2042_VP.xlsx) | 2026-10-28 |
 
-**Llave de unión:** código DIVIPOLA municipal de 5 dígitos, leído como texto (los de Cundinamarca empiezan por 25).
+**Llave de unión:** código DIVIPOLA municipal de 5 dígitos, leído como texto (`mpio_cdpmp` en el MGN, `CODIGO DANE` en la Policía, `MPIO` en el DANE).
 
 ## Estructura
 
@@ -38,10 +38,12 @@ Todo lo que está en `datos/crudos/` es la descarga original, sin editar a mano.
 ├── informe.Rmd          # Hito 4 (desde la plantilla del curso)
 ├── informe.html         # Hito 4, renderizado
 ├── R/
-│   ├── datos.R          # lee las descargas, une por la llave y escribe datos/
+│   ├── recorte.R        # recorta las descargas nacionales a Cundinamarca
+│   ├── datos.R          # lee datos/crudos/, une por la llave y escribe datos/
 │   └── pesos.R          # construye y describe las W (no toca la variable)
 ├── datos/
-│   ├── crudos/          # descargas originales
+│   ├── descargas/       # descargas nacionales completas (no se suben)
+│   ├── crudos/          # el recorte de Cundinamarca
 │   ├── unidades.gpkg    # geometría unida con la variable (la escribe R/datos.R)
 │   └── conteo-union.csv # unidades antes y después de unir (la escribe R/datos.R)
 └── figuras/             # mapas
@@ -50,9 +52,10 @@ Todo lo que está en `datos/crudos/` es la descarga original, sin editar a mano.
 ## Cómo reproducir
 
 1. Clona el repositorio y abre `proyecto-ee-Conde-Pulido.Rproj` en RStudio.
-2. Instala los paquetes: `install.packages(c("sf", "spdep", "tmap", "rmarkdown"))`.
-3. Ejecuta `source("R/datos.R")`: escribe `datos/unidades.gpkg` y `datos/conteo-union.csv`.
-4. Abre `informe.Rmd` y pulsa **Knit**.
+2. Instala los paquetes: `install.packages(c("sf", "spdep", "readxl", "tmap", "rmarkdown"))`.
+3. (Opcional) Para rehacer el recorte, baja las tres descargas a `datos/descargas/` y ejecuta `source("R/recorte.R")`.
+4. Ejecuta `source("R/datos.R")`: escribe `datos/unidades.gpkg` y `datos/conteo-union.csv`.
+5. Abre `informe.Rmd` y pulsa **Knit**.
 
 Todas las rutas son relativas a la raíz del proyecto.
 

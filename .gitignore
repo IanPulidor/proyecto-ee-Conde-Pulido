@@ -1,9 +1,22 @@
+# Lo que R genera solo
 .Rhistory
 .RData
 .Rproj.user/
 .Ruserdata
+
+# Intermedios de knit (el informe.html SÍ se sube)
 *_cache/
 *_files/
 informe.knit.md
+
+# Descargas nacionales completas (pesan demasiado; R/recorte.R las recorta a datos/crudos/)
+datos/descargas/
+
+# Sistema
 .DS_Store
 Thumbs.db
+
+# Ayudas locales para correr los guiones
+correr.bat
+correr.R
+salida_R.txt
