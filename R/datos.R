@@ -1,45 +1,54 @@
 # R/datos.R
-# Lee las descargas de datos/crudos/, las une por la llave y escribe:
-#   datos/unidades.gpkg     la geometría unida con la variable
-#   datos/conteo-union.csv  cuántas unidades hay antes y después de unir
-# Los archivos de datos/crudos/ NO se editan a mano: toda corrección va aquí, anotada.
+# Lee datos/crudos/, une las tres fuentes por el código DIVIPOLA y escribe:
+#   datos/unidades.gpkg     los 116 municipios con hurtos, población y tasa
+#   datos/conteo-union.csv  cuántas unidades trae cada fuente y cuántas quedan al unir
 
 library(sf)
+library(readxl)
 
-# Código DIVIPOLA municipal a 5 caracteres con ceros a la izquierda ("5001" -> "05001")
-pad5 <- function(x) {
-  x <- trimws(as.character(x))
-  ifelse(nchar(x) < 5, paste0(strrep("0", 5 - nchar(x)), x), x)
-}
+# ---- 1. Geometría: 116 municipios de Cundinamarca (MGN 2025) ----
+geo <- st_read("datos/crudos/municipios_cundinamarca.gpkg", quiet = TRUE)
+geo <- st_transform(geo, 9377)                     # MAGNA-SIRGAS Origen-Nacional, metros
+geo <- geo[, c("mpio_cdpmp", "mpio_cnmbr")]
+names(geo)[1:2] <- c("codigo", "municipio")
 
-# ---- 1. Lectura ---------------------------------------------------------
-# Cambia nombres de archivo y de columnas por los tuyos.
-geo <- st_read("datos/crudos/municipios.gpkg", quiet = TRUE)
-geo <- st_transform(geo, 9377)                      # MAGNA-SIRGAS Origen-Nacional, en metros
+# ---- 2. Numerador: hurto a personas 2024 (ICCS 05022) ----
+# Todo como texto: leído como número, el código DIVIPOLA pierde los ceros.
+del <- read.csv("datos/crudos/delitos_2024_cundinamarca.csv",
+                colClasses = "character", encoding = "UTF-8")
+hurto <- del[del$ICCS == "05022", ]                # «(05022) Hurto a personas»
+hurto$CANTIDAD <- as.numeric(hurto$CANTIDAD)
+num <- aggregate(CANTIDAD ~ CODIGO.DANE, data = hurto, FUN = sum)
+names(num) <- c("codigo", "hurtos")
 
-# La llave se lee como TEXTO: leída como número, 05001 pasa a 5001 y no casa.
-tabla <- read.csv("datos/crudos/variable.csv",
-                  colClasses = c(codigo = "character"),
-                  encoding = "UTF-8")
+# ---- 3. Denominador: población total proyectada 2024 (DANE, actualización 2025) ----
+# Hoja 3 («PobMunicipalxÁrea»); los encabezados están en la fila 8.
+pob <- read_excel("datos/crudos/PPED-AreaMun-2018-2042_VP.xlsx", sheet = 3,
+                  skip = 7, col_types = "text")
+names(pob) <- c("dp", "dpnom", "codigo", "mpnom", "anio", "area", "total")
+pob <- pob[!is.na(pob$dp) & pob$dp == "25" & pob$anio == "2024" & pob$area == "Total", ]
+pob <- data.frame(codigo = pob$codigo, poblacion = as.numeric(pob$total))
 
-geo$codigo   <- pad5(geo$codigo)    # <- cambia `codigo` por el nombre real de la columna
-tabla$codigo <- pad5(tabla$codigo)
+# ---- 4. Unión contada ----
+u <- merge(geo, pob, by = "codigo", all.x = TRUE)
+u <- merge(u, num, by = "codigo", all.x = TRUE)
 
-# ---- 2. Unión contada ---------------------------------------------------
-n_geo   <- nrow(geo)
-n_tabla <- nrow(tabla)
+cat("Geometría:", nrow(geo), "| Población:", nrow(pob),
+    "| Municipios con algún hurto:", nrow(num), "\n")
+stopifnot(!anyNA(u$poblacion))                     # los 116 tienen población
+cat("Sin ningún registro de hurto en 2024 (se toman como 0):\n")
+print(st_drop_geometry(u)[is.na(u$hurtos), c("codigo", "municipio")])
+u$hurtos[is.na(u$hurtos)] <- 0
 
-unidas <- merge(geo, tabla, by = "codigo")          # por la llave, nunca por la posición
+# ---- 5. La tasa ----
+u$tasa <- 1e5 * u$hurtos / u$poblacion             # hurtos por 100 000 habitantes
 
-cat("Geometría:", n_geo, "| Variable:", n_tabla, "| Unidas:", nrow(unidas), "\n")
-cat("En la geometría sin dato:\n");      print(setdiff(geo$codigo, unidas$codigo))
-cat("En la tabla sin geometría:\n");     print(setdiff(tabla$codigo, unidas$codigo))
+# Complemento (preregistro, sección 10): tasa suavizada por Bayes empírico
+# hacia la media global, método de momentos de Marshall (1991).
+u$tasa_eb <- 1e5 * spdep::EBest(u$hurtos, u$poblacion)$estmm
 
-# ---- 3. La tasa ---------------------------------------------------------
-# Numerador, denominador y escala: los del preregistro.
-unidas$tasa <- 1e5 * unidas$numerador / unidas$denominador
-
-# ---- 4. Escritura -------------------------------------------------------
-st_write(unidas, "datos/unidades.gpkg", delete_dsn = TRUE, quiet = TRUE)
-write.csv(data.frame(geometria = n_geo, variable = n_tabla, unidas = nrow(unidas)),
+# ---- 6. Escritura ----
+st_write(u, "datos/unidades.gpkg", delete_dsn = TRUE, quiet = TRUE)
+write.csv(data.frame(fuente = c("geometria", "poblacion", "hurtos (municipios con registro)", "unidas"),
+                     unidades = c(nrow(geo), nrow(pob), nrow(num), nrow(u))),
           "datos/conteo-union.csv", row.names = FALSE)
