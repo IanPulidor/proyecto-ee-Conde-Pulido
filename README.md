@@ -40,22 +40,26 @@ Descargadas el **2026-10-28**. Las descargas nacionales completas van en `datos/
 ├── R/
 │   ├── recorte.R        # recorta las descargas nacionales a Cundinamarca
 │   ├── datos.R          # lee datos/crudos/, une por la llave y escribe datos/
+│   ├── avance.R         # Hito 3: mapa de la tasa, W reina descrita y Moran global
 │   └── pesos.R          # construye y describe las W (no toca la variable)
 ├── datos/
 │   ├── descargas/       # descargas nacionales completas (no se suben)
 │   ├── crudos/          # el recorte de Cundinamarca
 │   ├── unidades.gpkg    # geometría unida con la variable (la escribe R/datos.R)
-│   └── conteo-union.csv # unidades antes y después de unir (la escribe R/datos.R)
+│   ├── conteo-union.csv # unidades antes y después de unir (la escribe R/datos.R)
+│   ├── w-reina-*.csv    # resumen y reparto de vecinos de la W principal (R/avance.R)
+│   └── moran-avance.csv # Moran global con la W principal (R/avance.R)
 └── figuras/             # mapas
 ```
 
 ## Cómo reproducir
 
 1. Clona el repositorio y abre `proyecto-ee-Conde-Pulido.Rproj` en RStudio.
-2. Instala los paquetes: `install.packages(c("sf", "spdep", "readxl", "tmap", "rmarkdown"))`.
+2. Instala los paquetes: `install.packages(c("sf", "spdep", "readxl", "ggplot2", "classInt", "rmarkdown"))`.
 3. (Opcional) Para rehacer el recorte, baja las tres descargas a `datos/descargas/` y ejecuta `source("R/recorte.R")`.
 4. Ejecuta `source("R/datos.R")`: escribe `datos/unidades.gpkg` y `datos/conteo-union.csv`.
-5. Abre `informe.Rmd` y pulsa **Knit**.
+5. Ejecuta `source("R/avance.R")`: escribe los mapas de `figuras/` y los resúmenes de la W y del Moran en `datos/`.
+6. Abre `informe.Rmd` y pulsa **Knit**.
 
 Todas las rutas son relativas a la raíz del proyecto.
 
