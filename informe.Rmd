@@ -1,0 +1,340 @@
+---
+title: "Hurto a personas en Cundinamarca: ¿se agrupa entre municipios vecinos?"
+subtitle: "Proyecto integrador · Estadística Espacial · Corte III · Universidad El Bosque, 2026-II"
+author: "Santiago Conde e Ian Pulido"
+date: "15 de noviembre de 2026"
+output:
+  html_document:
+    toc: true
+    toc_depth: 2
+    number_sections: true
+    self_contained: true
+    df_print: kable
+lang: es
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE,
+                      fig.align = "center", dpi = 150)
+library(sf)
+library(spdep)
+library(ggplot2)
+library(classInt)
+
+# Todo sale de datos/crudos/: R/datos.R une las tres fuentes y escribe datos/unidades.gpkg
+invisible(capture.output(source("R/datos.R", encoding = "UTF-8")))
+u <- st_read("datos/unidades.gpkg", quiet = TRUE)
+u <- u[order(u$codigo), ]
+conteo <- read.csv("datos/conteo-union.csv")
+N <- nrow(u)
+stopifnot(N == 116, st_crs(u)$epsg == 9377)
+
+f1 <- function(x, d = 1) formatC(x, format = "f", digits = d, big.mark = " ", decimal.mark = ",")
+f0 <- function(x) formatC(round(x), format = "d", big.mark = " ")
+fuente <- "Fuentes: Policía Nacional (delitos 2024), DANE (MGN 2025 y proyección de población 2024). EPSG:9377."
+tit <- function(x) gsub(" (De|Del|La|El) ", " \\L\\1 ", tools::toTitleCase(tolower(x)), perl = TRUE)
+
+# Resultados confirmatorios, calculados una sola vez (preregistro, secciones 6 y 8)
+cent <- st_centroid(st_geometry(u))          # en EPSG:9377: distancias en metros
+nbs <- list(reina = poly2nb(u, queen = TRUE),
+            torre = poly2nb(u, queen = FALSE),
+            k5    = knn2nb(knearneigh(cent, k = 5)))
+lws <- lapply(nbs, nb2listw, style = "W")     # sin islas: no hace falta zero.policy
+set.seed(2026)
+mc <- moran.mc(u$tasa, lws$reina, nsim = 999, alternative = "greater")
+lp <- localmoran_perm(u$tasa, lws$reina, nsim = 49999, iseed = 2026, no_repeat_in_row = TRUE)
+p_loc  <- lp[, "Pr(z != E(Ii)) Sim"]         # el p bilateral por rangos, no el plegado
+q_loc  <- as.character(attr(lp, "quadr")$mean)
+p_bonf <- p.adjust(p_loc, "bonferroni")
+bonf_nom <- paste(sort(tit(u$municipio[p_bonf < 0.05])), collapse = " y ")
+```
+
+# Resumen
+
+Preguntamos si la tasa de hurto a personas de 2024 se agrupa espacialmente entre los `r N` municipios de Cundinamarca (Bogotá excluida). Con la W preregistrada (contigüidad reina) el I de Moran es `r f1(mc$statistic, 3)` (p = `r f1(mc$p.value, 3)`, 999 permutaciones): sí se agrupa, y el resultado se mantiene con las otras dos W y con las tasas suavizadas. El análisis local con corrección de Bonferroni deja `r sum(p_bonf < 0.05)` conglomerados alto-alto en la sabana occidental (`r bonf_nom`). Sin corrección aparecen más núcleos: el resto de la sabana, el eje de Girardot y un bloque bajo-bajo en Rionegro. Eso describe dónde se denuncia más, no por qué.
+
+# El territorio y los datos
+
+**Unidades.** Los `r N` municipios de Cundinamarca (código de departamento 25), año 2024. Bogotá queda fuera por diseño (preregistro, sección 2): con más de 7 millones de habitantes dominaría la W, y la pregunta es sobre el departamento. El costo es un hueco en el centro del mapa. Quince municipios limitan con Bogotá y pierden ese vecino.
+
+**Fuentes**, descargadas el 2026-10-28 y recortadas a Cundinamarca por `R/recorte.R` sin cambiar ningún valor:
+
+| | Fuente |
+|---|---|
+| Geometría | DANE, Marco Geoestadístico Nacional 2025, nivel municipio |
+| Numerador | Policía Nacional, delitos a nivel de registro 2024; se toman los de ICCS `05022` (hurto a personas) |
+| Denominador | DANE, proyección de población municipal 2024 (actualización de 2025), total |
+
+**La unión, contada.** `R/datos.R` une por el código DIVIPOLA de 5 dígitos leído como **texto**, nunca por la posición de la fila. La geometría trae `r conteo$unidades[1]` municipios, la población `r conteo$unidades[2]` y los hurtos `r conteo$unidades[3]`, y quedan **`r conteo$unidades[4]` unidos: no se pierde ninguno.** Los dos sin registro, `r paste(u$municipio[u$hurtos == 0], collapse = " y ")`, no son códigos que no casaron: no tienen ningún hurto a personas en 2024, así que entran con tasa 0.
+
+**La tasa.** Hurtos a personas por 100 000 habitantes. En el coroplético va la tasa, nunca el conteo, porque el conteo solo repetiría el mapa de la población. La mediana es `r f0(median(u$tasa))` y el rango va de 0 a `r f0(max(u$tasa))`. `r sum(u$poblacion < 5000)` municipios tienen menos de 5 000 habitantes, y ahí un solo hurto mueve la tasa entre 20 y 60 puntos. Los cuatro valores más altos (Cota, Girardot, Chía y Funza) son municipios grandes, así que no son ruido de poca población y se dejan sin transformar. Girardot recibe mucha población flotante que el denominador no cuenta.
+
+```{r mapa-tasa, fig.width = 7.5, fig.height = 6.6, fig.cap = "Figura 1. Tasa de hurto a personas por municipio, 2024."}
+cortes <- classIntervals(u$tasa, n = 5, style = "quantile")$brks
+etq <- sprintf("%s – %s", f0(head(cortes, -1)), f0(cortes[-1]))
+u$clase <- cut(u$tasa, cortes, labels = etq, include.lowest = TRUE)
+pequenos <- st_sf(geometry = st_centroid(st_geometry(u[u$poblacion < 5000, ])),
+                  tipo = "Menos de 5 000 habitantes")
+ggplot(u) +
+  geom_sf(aes(fill = clase), colour = "grey35", linewidth = 0.15) +
+  geom_sf(data = pequenos, aes(shape = tipo), size = 1.1, colour = "grey10") +
+  scale_fill_brewer(palette = "YlOrRd", name = "Hurtos por\n100 000 hab.") +
+  scale_shape_manual(values = 16, name = NULL) +
+  labs(title = "Tasa de hurto a personas, Cundinamarca 2024",
+       subtitle = "Cinco clases por cuantiles (23-24 municipios cada una) · Bogotá excluida",
+       caption = fuente) +
+  theme_void(base_size = 10) +
+  theme(plot.title = element_text(face = "bold"),
+        plot.caption = element_text(size = 7, colour = "grey30"))
+```
+
+La clasificación es por **cuantiles, en 5 clases**. Se eligió así porque la tasa es muy asimétrica: con intervalos iguales, casi todo el departamento caería en la primera clase. Sin inferencia todavía, el mapa muestra tasas altas en la sabana alrededor de Bogotá y en el eje del Alto Magdalena hacia Girardot, y tasas bajas en el noroccidente (Rionegro) y en el norte (Ubaté).
+
+# El protocolo, preregistrado y seguido
+
+El protocolo quedó fijado en la release `preregistro` antes de calcular ningún Moran. Esto es lo que decía y lo que pasó:
+
+| Decisión | Preregistro | Lo que pasó |
+|---|---|---|
+| Unidades y año | 116 municipios, 2024 | Igual; la unión no perdió ninguno |
+| Tasa | Hurtos / población × 100 000 | Igual |
+| CRS | EPSG:9377 | Igual; todas las W se construyen en metros |
+| W principal | Reina, estilo W | Igual; 0 islas, 1 componente |
+| W alternativas | Torre; 5 vecinos más cercanos | Igual |
+| Moran global | `moran.mc`, 999 réplicas, semilla 2026, `greater` | Igual, con las tres W |
+| LISA | `localmoran_perm`, 49 999 réplicas, semilla 2026, p bilateral | Igual |
+| Corrección | Bonferroni, α = 0,05 | Igual |
+| Complemento | Moran EBI y LISA sobre la tasa suavizada (Bayes empírico) | Igual |
+
+**Desviaciones: ninguna.** La W no dejó islas, así que no hubo que decidir qué hacer con ellas. Lo único que no estaba preregistrado (la comparación con FDR y la relación de la tasa con el tamaño del municipio) va aparte, en la sección 5, marcado como exploratorio.
+
+# El análisis confirmatorio
+
+## La W principal
+
+```{r w}
+k <- card(nbs$reina)
+```
+
+La W principal es la **contigüidad reina, estandarizada por filas**: dos municipios son vecinos si comparten límite, aunque sea en un punto. Se eligió porque los municipios que se tocan comparten vías, transporte y mercados, y por ahí se mueven las personas y el delito. Cada municipio tiene entre `r min(k)` y `r max(k)` vecinos, con media `r f1(mean(k), 2)`. Hay **`r sum(k == 0)` islas** y **`r n.comp.nb(nbs$reina)$nc` componente**, así que no hace falta `zero.policy` y ningún municipio queda con rezago cero por falta de vecinos. Los de menos vecinos son `r paste(sort(u$municipio[k == min(k)]), collapse = ", ")`, con `r min(k)` cada uno; su rezago promedia solo dos valores y por eso es más ruidoso. El resumen de las tres W está en el anexo A.
+
+## El Moran global y su diagrama
+
+```{r moran}
+z  <- as.numeric(scale(u$tasa))
+wz <- lag.listw(lws$reina, z)
+cuad <- ifelse(z >= 0 & wz >= 0, "Alto-alto", ifelse(z < 0 & wz < 0, "Bajo-bajo",
+        ifelse(z >= 0, "Alto-bajo", "Bajo-alto")))
+nc <- table(factor(cuad, c("Alto-alto", "Bajo-bajo", "Alto-bajo", "Bajo-alto")))
+```
+
+Con 999 permutaciones y la semilla 2026, **I = `r f1(mc$statistic, 3)`**, frente a una esperanza de `r f1(-1/(N-1), 3)` sin autocorrelación, con **p = `r f1(mc$p.value, 3)`**. Ese p es el mínimo posible con 999 réplicas: ninguna permutación dio un I tan alto, así que se lee como p ≤ 0,001. La autocorrelación es **positiva y significativa**, en la dirección de la hipótesis: los municipios vecinos tienen tasas de hurto más parecidas de lo que daría el azar.
+
+```{r diagrama, fig.width = 5.8, fig.height = 4.6, fig.cap = "Figura 2. Diagrama de Moran, tasa cruda y W reina."}
+ggplot(data.frame(z, wz, cuad), aes(z, wz, colour = cuad)) +
+  geom_hline(yintercept = 0, colour = "grey60") + geom_vline(xintercept = 0, colour = "grey60") +
+  geom_point(size = 1.6, alpha = 0.8) +
+  geom_smooth(aes(group = 1), method = "lm", se = FALSE, colour = "grey20",
+              linewidth = 0.6, formula = y ~ x) +
+  scale_colour_manual(values = c("Alto-alto" = "#d7191c", "Bajo-bajo" = "#2c7bb6",
+                                 "Alto-bajo" = "#fdae61", "Bajo-alto" = "#abd9e9"),
+                      name = "Cuadrante") +
+  labs(title = "Diagrama de Moran · tasa cruda, W reina",
+       subtitle = sprintf("I = %s · p = %s (999 permutaciones, semilla 2026)",
+                          f1(mc$statistic, 3), f1(mc$p.value, 3)),
+       x = "Tasa estandarizada", y = "Rezago espacial de la tasa") +
+  theme_minimal(base_size = 10)
+```
+
+**Leído por cuadrantes:** `r nc[1] + nc[2]` de los `r N` municipios caen en los cuadrantes de semejanza, `r nc[1]` alto-alto y `r nc[2]` bajo-bajo, y solo `r nc[3] + nc[4]` en los cruzados (`r nc[3]` alto-bajo y `r nc[4]` bajo-alto). La mayoría de la estructura está en el bloque bajo-bajo de la periferia rural, no solo en los pocos municipios de tasa muy alta. Esos cuatro valores extremos (z > 2,5) sí empinan la recta, y por eso el complemento con tasas suavizadas (sección 4.5) sirve de control.
+
+## La sensibilidad a la W
+
+```{r sensibilidad}
+sens <- do.call(rbind, lapply(names(lws), function(n) {
+  set.seed(2026)
+  m <- moran.mc(u$tasa, lws[[n]], nsim = 999, alternative = "greater")
+  data.frame(W = n, I = unname(m$statistic), p = m$p.value)
+}))
+sens$W <- c("Reina (principal)", "Torre", "5 vecinos más cercanos")
+tabla_sens <- transform(sens, I = f1(I, 3), p = f1(p, 3))
+names(tabla_sens) <- c("W", "I de Moran", "p (999 permutaciones)")
+knitr::kable(tabla_sens, align = "lcc",
+             caption = "Tabla 1. El Moran global con las tres W preregistradas, tasa cruda.")
+```
+
+El I casi no cambia con la W: va de `r f1(min(sens$I), 3)` a `r f1(max(sens$I), 3)`, y el p es el mínimo posible en los tres casos. **La conclusión no depende de la vecindad elegida.**
+
+- **Con la torre** se quitan los vecinos que solo se tocan en un vértice. Son pocos, y por eso el I apenas se mueve (`r f1(sens$I[2], 3)`).
+- **Con los 5 vecinos más cercanos** todos los municipios tienen el mismo número de vecinos, así que la periferia con pocos vecinos y los que perdieron a Bogotá pesan igual que el resto. El I baja muy poco (`r f1(sens$I[3], 3)`).
+
+Que el resultado no venga de una vecindad hecha a la medida es justo lo que fijar la W antes buscaba comprobar.
+
+## El análisis local: LISA con corrección
+
+```{r lisa}
+es <- c("High-High" = "Alto-alto", "Low-Low" = "Bajo-bajo", "High-Low" = "Alto-bajo",
+        "Low-High" = "Bajo-alto", "No significativo" = "No significativo")
+etiqueta <- function(sig) {
+  out <- unname(es[ifelse(sig, q_loc, "No significativo")])
+  factor(out, levels = c("Alto-alto", "Bajo-bajo", "Alto-bajo", "Bajo-alto", "No significativo"))
+}
+u$lisa_sin  <- etiqueta(p_loc < 0.05)
+u$lisa_bonf <- etiqueta(p_bonf < 0.05)
+n_sin <- sum(p_loc < 0.05); n_bonf <- sum(p_bonf < 0.05)
+umbral <- 0.05 / N
+```
+
+El LISA usa `localmoran_perm()` con la W reina, **49 999 permutaciones** y la semilla 2026, y lee el **p bilateral por rangos** (`Pr(z != E(Ii)) Sim`), no el plegado que da GeoDa. Para Bonferroni hay que cumplir nsim + 1 > 40·N: 50 000 > `r f0(40 * N)`. Así, un municipio puede pasar el umbral corregido, p < 0,05/`r N` ≈ `r formatC(umbral, format = "f", digits = 5, decimal.mark = ",")`. El menor p posible es 2/50 000 = 0,00004, de modo que si nadie pasara la corrección no sería por falta de réplicas.
+
+```{r mapa-lisa, fig.width = 9, fig.height = 5.4, fig.cap = "Figura 3. Mapa LISA de la tasa cruda, sin corregir y con corrección de Bonferroni."}
+largo <- rbind(
+  transform(u[, "lisa_sin"],  panel = sprintf("Sin corregir (p < 0,05): %d municipios", n_sin),
+            cat = lisa_sin)[, c("panel", "cat")],
+  transform(u[, "lisa_bonf"], panel = sprintf("Bonferroni (p < 0,05/116): %d municipios", n_bonf),
+            cat = lisa_bonf)[, c("panel", "cat")])
+largo$panel <- factor(largo$panel, levels = unique(largo$panel))
+ggplot(largo) +
+  geom_sf(aes(fill = cat), colour = "grey40", linewidth = 0.12) +
+  facet_wrap(~ panel) +
+  scale_fill_manual(values = c("Alto-alto" = "#d7191c", "Bajo-bajo" = "#2c7bb6",
+                               "Alto-bajo" = "#fdae61", "Bajo-alto" = "#abd9e9",
+                               "No significativo" = "grey92"),
+                    drop = FALSE, name = "Categoría LISA") +
+  labs(title = "Conglomerados locales de la tasa de hurto a personas, 2024",
+       subtitle = "LISA con W reina, 49 999 permutaciones, semilla 2026, p bilateral · No hay islas",
+       caption = fuente) +
+  theme_void(base_size = 10) +
+  theme(plot.title = element_text(face = "bold"), strip.text = element_text(face = "bold"),
+        legend.position = "bottom", plot.caption = element_text(size = 7, colour = "grey30"))
+```
+
+```{r nombres}
+nom <- function(cat, col) paste(sort(tit(u$municipio[u[[col]] == cat])), collapse = ", ")
+```
+
+**Con la corrección de Bonferroni** pasan `r n_bonf` municipios, los dos **alto-alto**: `r bonf_nom`, en la sabana occidental. Son los únicos de los que se puede decir, con el error controlado para las `r N` pruebas, que tienen una tasa alta y están rodeados de tasas altas más de lo que daría el azar.
+
+**Sin corrección** son `r n_sin`:
+
+- **Alto-alto:** `r nom("Alto-alto", "lisa_sin")`. Forman un bloque en la sabana occidental y central, y otro en el eje del Alto Magdalena (Ricaurte, Tocaima, Agua de Dios).
+- **Bajo-bajo:** `r nom("Bajo-bajo", "lisa_sin")`. Están en el noroccidente (Rionegro) y en el norte.
+- **Alto-bajo:** `r nom("Alto-bajo", "lisa_sin")`.
+
+Con `r N` pruebas al 5 % se esperan unos `r round(0.05 * N)` «conglomerados» por puro azar, así que el mapa sin corregir no se lee como resultado. Muestra dónde mirar, y la diferencia entre los dos paneles es lo que la corrección quita.
+
+Por ejemplo, La Palma sale bajo-bajo con p = `r formatC(p_loc[u$municipio == "LA PALMA"], format = "f", digits = 5, decimal.mark = ",")`, que es significativo sin corregir, pero no pasa el umbral de Bonferroni de `r formatC(umbral, format = "f", digits = 5, decimal.mark = ",")`. Cota y Mosquera, dentro del mismo bloque de la sabana que Funza y Tenjo, también se quedan justo por encima del umbral. Que no pasen no quiere decir que no haya conglomerado ahí: Bonferroni es conservador y deja pasar pocas unidades. Los p de los `r N` municipios están en el anexo B.
+
+## Complemento preregistrado: tasas suavizadas por Bayes empírico
+
+```{r eb}
+set.seed(2026)
+ebi <- EBImoran.mc(n = u$hurtos, x = u$poblacion, listw = lws$reina, nsim = 999,
+                   alternative = "greater")
+lpe <- localmoran_perm(u$tasa_eb, lws$reina, nsim = 49999, iseed = 2026, no_repeat_in_row = TRUE)
+pe <- lpe[, "Pr(z != E(Ii)) Sim"]
+qe <- as.character(attr(lpe, "quadr")$mean)
+sig_eb <- p.adjust(pe, "bonferroni") < 0.05
+eb_nom <- paste(sprintf("%s (%s)", tit(u$municipio[sig_eb]),
+                        c("High-High" = "alto-alto", "Low-Low" = "bajo-bajo",
+                          "High-Low" = "alto-bajo", "Low-High" = "bajo-alto")[qe[sig_eb]]),
+                collapse = ", ")
+```
+
+Con `r sum(u$poblacion < 5000)` municipios de menos de 5 000 habitantes, la tasa cruda de los pequeños es mucho más ruidosa que la de los grandes y aun así pesa lo mismo en el Moran. El preregistro (sección 10) fijaba un control, siguiendo a Sánchez Jabba y otros (2012), que suavizan así las tasas municipales de homicidio:
+
+- **Moran de Assunção y Reis** (`EBImoran.mc`, 999 réplicas, semilla 2026): **I = `r f1(ebi$statistic, 3)`, p = `r f1(ebi$p.value, 3)`**, prácticamente igual al de la tasa cruda.
+- **LISA sobre la tasa suavizada** hacia la media global (`EBest`), con la misma configuración. Con Bonferroni pasan `r sum(sig_eb)`: `r eb_nom`.
+
+Al suavizar, **el resultado se mantiene**. El Moran casi no cambia y los dos conglomerados alto-alto siguen ahí, así que no dependen de los municipios pequeños. La Palma, que con la tasa cruda se quedaba justo por fuera, pasa la corrección como bajo-bajo. Su tasa cruda es inestable, y al acercarla a la media se ve que su entorno es de verdad bajo. Ningún conglomerado de la tasa cruda desaparece al suavizar.
+
+# Análisis exploratorio (no preregistrado)
+
+*Esta sección no estaba en el preregistro. Va aparte y no cambia ninguna conclusión de la sección 4.*
+
+```{r explora}
+p_fdr <- p.adjust(p_loc, "fdr")
+n_fdr <- sum(p_fdr < 0.05)
+fdr_extra <- paste(tit(u$municipio[p_fdr < 0.05 & p_bonf >= 0.05][order(p_loc[p_fdr < 0.05 & p_bonf >= 0.05])]), collapse = ", ")
+r_pob <- cor(u$tasa, log(u$poblacion))
+```
+
+- **FDR en vez de Bonferroni.** Con Benjamini-Hochberg pasarían `r n_fdr` municipios en lugar de `r n_bonf`: se sumarían `r fdr_extra`. Muestra que entre «sin corregir» y Bonferroni hay un terreno intermedio, pero la corrección preregistrada es Bonferroni y la conclusión sale de ella.
+- **La tasa y el tamaño del municipio.** La correlación entre la tasa y el logaritmo de la población es `r f1(r_pob, 2)`. Los municipios grandes y urbanos tienen más hurto denunciado por habitante, y los grandes están juntos en la sabana. Por eso parte del conglomerado alto-alto puede ser simplemente el mapa de la urbanización. Separar las dos cosas pediría un modelo con covariables (por ejemplo, un modelo espacial con la densidad o la urbanización), que este proyecto no hace.
+
+# Conclusión
+
+**En el territorio.** El hurto a personas denunciado en 2024 **no se reparte al azar** entre los municipios de Cundinamarca: los vecinos se parecen, con cualquiera de las tres W y también con las tasas suavizadas. El núcleo que resiste la corrección más estricta está en la **sabana occidental, en `r bonf_nom`**, rodeados de tasas altas. Sin corregir, ese núcleo se extiende por casi toda la sabana occidental y central (Mosquera, Madrid, Cota, Chía, Tabio, Sopó, Sibaté) y aparece un segundo foco en el **Alto Magdalena** (Ricaurte, Tocaima, Agua de Dios), hacia Girardot. En el otro extremo, el **noroccidente (Rionegro: La Palma, Paime, Topaipí, Yacopí, Villagómez, San Cayetano, Pacho)** forma un bloque de tasas bajas. La Palma lo confirma al suavizar.
+
+**Lo que este análisis no permite concluir:**
+
+- **Causas.** La autocorrelación dice dónde, no por qué. Que la sabana se agrupe es compatible con la urbanización, la población flotante y el transporte, pero también con una denuncia más fácil cerca de Bogotá. La correlación con el tamaño del municipio (sección 5) obliga a no leer el mapa como «la sabana es más insegura» sin un modelo que separe esas cosas.
+- **Personas (falacia ecológica).** La tasa es de municipios, no de individuos: no dice que una persona de Funza tenga más riesgo que una de La Palma. Además mide **denuncias**, y el subregistro puede ser desigual: más bajo donde hay estación de policía cerca y más alto en lo rural.
+- **Otra escala (MAUP).** El municipio es la escala más fina con estas fuentes, y la de las decisiones de seguridad. Por provincias (15 unidades) el análisis no tendría potencia y mezclaría la sabana con su periferia. Por barrios o segmentos de vía, como en el estudio del CAF sobre Bogotá, Medellín, Cali y Barranquilla, la concentración sería mucho más fina. Los conglomerados de aquí valen a esta escala.
+- **Bogotá.** Excluirla deja un hueco que corta la sabana norte de la sur. Con Bogotá en la W, los municipios vecinos tendrían un vecino de tasa alta más, y el conglomerado alto-alto probablemente sería más grande.
+- **Potencia.** El Moran global salió significativo, así que no hace falta la tabla de potencia para leerlo: con `r N` unidades la prueba detectaba ρ = 0,3 al menos el 55 % de las veces, y aquí el efecto es mayor. En lo local es distinto: con Bonferroni, que un municipio no sea significativo no prueba que no esté en un conglomerado. Cota y Mosquera son el ejemplo.
+
+# Declaración de uso de IA
+
+**Herramienta:** Claude (Anthropic), en la aplicación de escritorio enlazada a nuestro computador y a GitHub.
+
+**Para qué la usamos:**
+
+- buscar las fuentes oficiales y sus enlaces de descarga;
+- revisar los archivos descargados (columnas, llave, faltantes, duplicados, atípicos);
+- escribir los guiones `R/recorte.R`, `R/datos.R`, `R/pesos.R` y `R/avance.R`;
+- redactar los borradores del preregistro, el avance y este informe;
+- subir archivos al repositorio.
+
+**Qué nos devolvió:**
+
+- el código de los cuatro guiones y de este `informe.Rmd`;
+- la revisión de los datos, que encontró 6 375 filas idénticas en el archivo de la Policía y propuso no eliminarlas porque el archivo no trae identificador de víctima;
+- los textos de cada hito.
+
+**Qué verificamos o corregimos:**
+
+- **Corrimos los guiones en nuestro R 4.5.2** y comprobamos que el resultado coincidía con el que reportaba la IA: 116 municipios unidos sin pérdida (`datos/conteo-union.csv`), 0 islas y 1 componente con la reina, y 2 municipios sin hurtos.
+- **Revisamos la decisión sobre las filas idénticas** contra la estructura del archivo antes de aceptarla.
+- **El primer borrador del avance ponía municipios en la provincia equivocada** (Caparrapí y Útica dentro de Rionegro). Se cambiaron por Villagómez, que sí es de Rionegro, antes de publicar; la versión corregida es la de `avance.md` en la release `avance`.
+- **El primer borrador del preregistro ocupaba unas tres páginas,** y se recortó a dos antes de la release.
+- **Nos aseguramos de que las cifras de este informe se calculan en línea con R** y no se copian a mano.
+- **La elección de la hipótesis, de la W principal y del complemento con Bayes empírico la hicimos nosotros,** a partir de las opciones que propuso la IA.
+
+# Anexos
+
+## A. El resumen de cada W
+
+```{r anexo-w}
+resumen_w <- do.call(rbind, lapply(names(nbs), function(n) {
+  kk <- card(nbs[[n]])
+  data.frame(W = n, Islas = sum(kk == 0), Componentes = n.comp.nb(nbs[[n]])$nc,
+             `Vecinos mín.` = min(kk), `Vecinos media` = f1(mean(kk), 2),
+             `Vecinos máx.` = max(kk), Enlaces = sum(kk), check.names = FALSE)
+}))
+resumen_w$W <- c("Reina (principal)", "Torre", "5 vecinos más cercanos")
+knitr::kable(resumen_w, align = "lcccccc",
+             caption = "Tabla A1. Las tres W preregistradas, construidas en EPSG:9377 y estandarizadas por filas.")
+```
+
+## B. La tabla de los p locales
+
+```{r anexo-p}
+tab_p <- data.frame(
+  Código = u$codigo,
+  Municipio = tit(u$municipio),
+  `Tasa` = f1(u$tasa, 1),
+  `Cuadrante` = c("High-High" = "Alto-alto", "Low-Low" = "Bajo-bajo",
+                  "High-Low" = "Alto-bajo", "Low-High" = "Bajo-alto")[q_loc],
+  `p bilateral` = formatC(p_loc, format = "f", digits = 5, decimal.mark = ","),
+  `p Bonferroni` = formatC(pmin(p_bonf, 1), format = "f", digits = 4, decimal.mark = ","),
+  `Sig. sin corregir` = ifelse(p_loc < 0.05, "sí", ""),
+  `Sig. Bonferroni` = ifelse(p_bonf < 0.05, "sí", ""),
+  check.names = FALSE)
+tab_p <- tab_p[order(p_loc), ]
+rownames(tab_p) <- NULL
+knitr::kable(tab_p, align = "llrlrrcc",
+             caption = "Tabla B1. LISA de la tasa cruda con W reina (49 999 permutaciones, semilla 2026), ordenado por p.")
+```
+
+**Referencias.** Assunção, R. y Reis, E. (1999). A new proposal to adjust Moran's I for population density. *Statistics in Medicine*, 18. · Marshall, R. (1991). Mapping disease and mortality rates using empirical Bayes estimators. *Applied Statistics*, 40. · Mejía, D., Ortega, D. y Ortiz, K. (2014). *Un análisis de la criminalidad urbana en Colombia*. CAF. · Sánchez Jabba, A. y otros (2012). Documentos de Trabajo sobre Economía Regional, 169. Banco de la República.
